@@ -64,7 +64,6 @@ static const unsigned int ShapeColors[] = {
     0xFFFF6B6B, 0xFF52D273, 0xFF56A8FF, 0xFFFFD166,
     0xFFC792EA, 0xFF5CE1E6, 0xFFFF9F43, 0xFFF4F4F4
 };
-
 static unsigned int Shape_PointCount(unsigned int type){
     switch(type){
         case SHAPE_RECT:
@@ -89,7 +88,6 @@ static unsigned int Shape_PointCount(unsigned int type){
             return 0U;
     }
 }
-
 static Vec2 Shape_CurvePoint(Shape* s,float t){
     if(s->type == SHAPE_BEZIER){
         BCurve curve = BCurve_New(s->Memory[0],s->Memory[1],s->Memory[2]);
@@ -103,7 +101,6 @@ static Vec2 Shape_CurvePoint(Shape* s,float t){
     }
     return CRSpline_Calc(s->Memory[0],s->Memory[1],s->Memory[2],s->Memory[3],t);
 }
-
 static Shape2D Shape_Geometry(Shape* s,Vec2* storage,unsigned int capacity,char screenSpace){
     Shape2D_Type type = SHAPE2D_POINT;
     unsigned int count = s->points;
@@ -156,7 +153,6 @@ static Shape2D Shape_Geometry(Shape* s,Vec2* storage,unsigned int capacity,char 
     }
     return Shape2D_Make(type,storage,count,rounding);
 }
-
 static Shape Shape_New(unsigned int type,Vec2 origin){
     Shape s = { 0 };
     s.type = type;
@@ -218,11 +214,9 @@ static Shape Shape_New(unsigned int type,Vec2 origin){
     }
     return s;
 }
-
 static unsigned int Shape_AlphaColor(unsigned int color){
     return (color & 0x00FFFFFFU) | 0x88000000U;
 }
-
 static void Shape_RenderSprite(Shape* s,Vec2 p,Vec2 d){
     if(!s->texture || !s->texture->img || !s->texture->w || !s->texture->h) return;
     const float x = F32_Min(p.x,p.x + d.x);
@@ -261,7 +255,6 @@ static void Shape_RenderSprite(Shape* s,Vec2 p,Vec2 d){
             break;
     }
 }
-
 static void Shape_RenderLinePath(Shape* s){
     const char texture = s->useTexture ||
         s->renderMode == SHAPE_RENDER_TEXTURE ||
@@ -358,7 +351,6 @@ static void Shape_RenderLinePath(Shape* s){
             );
     }
 }
-
 static void Shape_RenderAlphaFill(Shape* s,const Shape2D* geometry,Vec2 screenLo,Vec2 screenSize){
     const unsigned int color = Shape_AlphaColor(s->color);
     switch(s->type){
@@ -394,7 +386,6 @@ static void Shape_RenderAlphaFill(Shape* s,const Shape2D* geometry,Vec2 screenLo
             break;
     }
 }
-
 static void Shape_RenderTextureFill(Shape* s,const Shape2D* geometry,Vec2 screenLo,Vec2 screenSize,char alpha){
     if(!s->texture || !s->texture->img || !s->texture->w || !s->texture->h)
         return;
@@ -473,7 +464,6 @@ static void Shape_RenderTextureFill(Shape* s,const Shape2D* geometry,Vec2 screen
             break;
     }
 }
-
 static void Shape_Render(Shape* s){
     Vec2 geometryPoints[SHAPE_BOUNDARY_SAMPLES + 1U];
     const Shape2D geometry = Shape_Geometry(
@@ -592,7 +582,6 @@ static void Shape_Render(Shape* s){
         }
     }
 }
-
 static const char* Shape_TypeName(unsigned int type){
     static const char* names[SHAPE_TYPE_COUNT] = {
         "Rect", "Line", "Circle", "Ellipse", "Rounded rect", "Bezier",
@@ -600,20 +589,17 @@ static const char* Shape_TypeName(unsigned int type){
     };
     return names[type % SHAPE_TYPE_COUNT];
 }
-
 static const char* Shape_RenderName(unsigned int mode){
     static const char* names[SHAPE_RENDER_COUNT] = {
         "Wire", "Fill", "Alpha", "Texture", "Texture + alpha"
     };
     return names[mode % SHAPE_RENDER_COUNT];
 }
-
 static void Shape_Free(Shape* s){
     free(s->Memory);
     s->Memory = NULL;
     s->points = 0;
 }
-
 static void Shape_Create(unsigned int type,Vec2 origin){
     Shape s = Shape_New(type,origin);
     if(!s.Memory) return;
@@ -662,7 +648,6 @@ static void Setup(AlxWindow* w){
     }
     CurrentTexture = &DemoTexture;
 }
-
 static void Shape_SelectAt(Vec2 mouse){
     SelectedShape = NULL;
     SelectedPoint = NULL;
@@ -688,7 +673,6 @@ static void Shape_SelectAt(Vec2 mouse){
         }
     }
 }
-
 static void Shape_DeleteSelected(void){
     if(!SelectedShape) return;
     for(unsigned int i = 0;i<shapes.size;i++){
@@ -703,7 +687,6 @@ static void Shape_DeleteSelected(void){
     SelectedPoint = NULL;
     SelectedShapeIndex = -1;
 }
-
 static void Shape_Update(AlxWindow* w){
     const Vec2 output = { (float)GetWidth(),(float)GetHeight() };
     TransformedView_Output(&tv,output);
@@ -815,7 +798,6 @@ static void Shape_Update(AlxWindow* w){
     RenderCStr("R-Triangle/Polygon  V-Sprite API  T-Texture fill",8,3 * GetAlxFont()->CharSizeY,WHITE);
     RenderCStr("Y-Texture source  |  BM-drag pan  |  Backspace-delete",8,4 * GetAlxFont()->CharSizeY,WHITE);
 }
-
 static void Delete(AlxWindow* w){
     for(unsigned int i = 0;i<shapes.size;i++)
         Shape_Free((Shape*)Vector_Get(&shapes,i));
