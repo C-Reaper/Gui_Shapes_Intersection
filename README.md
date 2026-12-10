@@ -7,6 +7,7 @@ This project is an interactive 2D rendering and geometry testbed. Create and mov
 - Rectangles, lines, circles, ellipses, rounded rectangles, points, triangles, polygons, quadratic and cubic Bezier curves, Catmull-Rom curves, and sprites.
 - Per-shape wire, opaque fill, alpha, texture, and texture-alpha rendering modes.
 - A generated checker/gradient texture, including texture fills clipped to closed shapes.
+- Reusable bounds, hit-testing, point containment, intersections, scanline spans, and SIMD-backed fill routines in `Shape2D.h` (`/home/codeleaded/System/Static/Library/Shape2D.h`).
 - Twelve sprite rendering paths: native-size, resized, sub-sprite, and resized sub-sprite, each with opaque, alpha, and alpha-tinted variants.
 - Drag handles or whole shapes; collision markers include sampled boundary crossings and shapes contained within other shapes.
 
@@ -33,6 +34,11 @@ Gui_Shapes_Intersection/
 ├── LICENCE
 └── .gitignore
 ```
+
+`Main.c` keeps the demo-specific shape model, controls, and rendering dispatch. The
+geometry and generic scanline-fill implementation is in the reusable
+`Shape2D.h` library header, which uses the existing `Intrinsics.h` memory
+operations for solid, alpha, and texture spans.
 
 ### Prerequisites
 - C/C++ Compiler and Debugger (GCC, Clang)

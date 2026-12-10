@@ -4,6 +4,7 @@
 #include "/home/codeleaded/System/Static/Library/Geometry.h"
 #include "/home/codeleaded/System/Static/Library/Poly.h"
 #include "/home/codeleaded/System/Static/Library/Sprite.h"
+#include "/home/codeleaded/System/Static/Library/Shape2D.h"
 
 #define SHAPE_RECT                  0
 #define SHAPE_LINE                  1
@@ -45,6 +46,7 @@ typedef struct Shape {
 Rect ScreenRect;
 TransformedView tv;
 Vector shapes;
+Vector CollisionPoints;
 Sprite DemoTexture;
 Sprite DemoTextureAlt;
 Sprite* CurrentTexture = NULL;
@@ -88,10 +90,6 @@ static unsigned int Shape_PointCount(unsigned int type){
     }
 }
 
-static Vec2 Shape_PointAt(Shape* s,unsigned int index){
-    return s->Memory[index % s->points];
-}
-
 static Vec2 Shape_CurvePoint(Shape* s,float t){
     if(s->type == SHAPE_BEZIER){
         BCurve curve = BCurve_New(s->Memory[0],s->Memory[1],s->Memory[2]);
@@ -109,163 +107,57 @@ static Vec2 Shape_CurvePoint(Shape* s,float t){
     return CRSpline_Calc(s->Memory[0],s->Memory[1],s->Memory[2],s->Memory[3],t);
 }
 
-static char Shape_IsClosed(Shape* s){
-    return s->type == SHAPE_RECT || s->type == SHAPE_CIRCLE ||
-           s->type == SHAPE_ELLIPSE || s->type == SHAPE_ROUNDED ||
-           s->type == SHAPE_TRIANGLE || s->type == SHAPE_POLYGON ||
-           s->type == SHAPE_SPRITE;
-}
+static Shape2D Shape_Geometry(Shape* s,Vec2* storage,unsigned int capacity,char screenSpace){
+    Shape2D_Type type = SHAPE2D_POINT;
+    unsigned int count = s->points;
+    Vec2 rounding = { 0.24f,0.24f };
+    if(s->type == SHAPE_RECT || s->type == SHAPE_SPRITE) type = SHAPE2D_RECT;
+    else if(s->type == SHAPE_LINE) type = SHAPE2D_LINE;
+    else if(s->type == SHAPE_CIRCLE) type = SHAPE2D_CIRCLE;
+    else if(s->type == SHAPE_ELLIPSE) type = SHAPE2D_ELLIPSE;
+    else if(s->type == SHAPE_ROUNDED) type = SHAPE2D_ROUNDED_RECT;
+    else if(s->type == SHAPE_TRIANGLE) type = SHAPE2D_TRIANGLE;
+    else if(s->type == SHAPE_POLYGON) type = SHAPE2D_POLYGON;
+    else if(s->type == SHAPE_BEZIER || s->type == SHAPE_CUBIC || s->type == SHAPE_SPLINE){
+        type = SHAPE2D_PATH;
+        count = SHAPE_BOUNDARY_SAMPLES + 1U;
+    }
 
-static unsigned int Shape_BoundaryCount(Shape* s){
-    if(s->type == SHAPE_POINT) return 1U;
-    if(s->type == SHAPE_RECT || s->type == SHAPE_SPRITE) return 4U;
-    if(s->type == SHAPE_CIRCLE || s->type == SHAPE_ELLIPSE || s->type == SHAPE_ROUNDED)
-        return SHAPE_BOUNDARY_SAMPLES;
-    if(s->type == SHAPE_BEZIER || s->type == SHAPE_CUBIC || s->type == SHAPE_SPLINE)
-        return SHAPE_BOUNDARY_SAMPLES + 1U;
-    return s->points;
-}
-
-static Vec2 Shape_BoundsMin(Shape* s){
-    Vec2 p = s->Memory[0];
-    if(s->type == SHAPE_CIRCLE || s->type == SHAPE_ELLIPSE || s->type == SHAPE_ROUNDED){
-        const Vec2 r = Vec2_Sub(s->Memory[1],s->Memory[0]);
-        p = (Vec2){ s->Memory[0].x - F32_Abs(r.x),s->Memory[0].y - F32_Abs(r.y) };
-        if(s->type == SHAPE_CIRCLE){
-            const float radius = Vec2_Mag(r);
-            p = (Vec2){ s->Memory[0].x - radius,s->Memory[0].y - radius };
+    if(!storage || capacity < count) return Shape2D_Make(type,NULL,0U,rounding);
+    if(type == SHAPE2D_PATH){
+        for(unsigned int i = 0;i<count;i++){
+            const Vec2 point = Shape_CurvePoint(s,(float)i / (float)SHAPE_BOUNDARY_SAMPLES);
+            storage[i] = screenSpace ? TransformedView_WorldScreenPos(&tv,point) : point;
         }
-        return p;
+    }else{
+        for(unsigned int i = 0;i<count;i++)
+            storage[i] = s->Memory[i];
     }
-    for(unsigned int i = 1;i<s->points;i++){
-        p.x = F32_Min(p.x,s->Memory[i].x);
-        p.y = F32_Min(p.y,s->Memory[i].y);
-    }
-    return p;
-}
 
-static Vec2 Shape_BoundsMax(Shape* s){
-    Vec2 p = s->Memory[0];
-    if(s->type == SHAPE_CIRCLE || s->type == SHAPE_ELLIPSE || s->type == SHAPE_ROUNDED){
-        const Vec2 r = Vec2_Sub(s->Memory[1],s->Memory[0]);
-        p = (Vec2){ s->Memory[0].x + F32_Abs(r.x),s->Memory[0].y + F32_Abs(r.y) };
-        if(s->type == SHAPE_CIRCLE){
-            const float radius = Vec2_Mag(r);
-            p = (Vec2){ s->Memory[0].x + radius,s->Memory[0].y + radius };
+    if(screenSpace && type != SHAPE2D_PATH){
+        if(type == SHAPE2D_CIRCLE){
+            const Vec2 center = TransformedView_WorldScreenPos(&tv,s->Memory[0]);
+            const float radius = Vec2_Mag(Vec2_Sub(s->Memory[1],s->Memory[0]));
+            Vec2 screenRadius = TransformedView_WorldScreenLength(&tv,(Vec2){ radius,radius });
+            screenRadius.x = F32_Abs(screenRadius.x);
+            screenRadius.y = F32_Abs(screenRadius.y);
+            storage[0] = center;
+            storage[1] = (Vec2){ center.x + screenRadius.x,center.y + screenRadius.y };
+            type = SHAPE2D_ELLIPSE;
+        }else if(type == SHAPE2D_ELLIPSE || type == SHAPE2D_ROUNDED_RECT){
+            const Vec2 center = TransformedView_WorldScreenPos(&tv,s->Memory[0]);
+            Vec2 radius = Vec2_Sub(s->Memory[1],s->Memory[0]);
+            radius.x = F32_Abs(radius.x);
+            radius.y = F32_Abs(radius.y);
+            radius = TransformedView_WorldScreenLength(&tv,radius);
+            storage[0] = center;
+            storage[1] = (Vec2){ center.x + F32_Abs(radius.x),center.y + F32_Abs(radius.y) };
+        }else{
+            for(unsigned int i = 0;i<count;i++)
+                storage[i] = TransformedView_WorldScreenPos(&tv,storage[i]);
         }
-        return p;
     }
-    for(unsigned int i = 1;i<s->points;i++){
-        p.x = F32_Max(p.x,s->Memory[i].x);
-        p.y = F32_Max(p.y,s->Memory[i].y);
-    }
-    return p;
-}
-
-static Vec2 Shape_BoundaryPoint(Shape* s,unsigned int index){
-    if(s->type == SHAPE_CIRCLE || s->type == SHAPE_ELLIPSE){
-        const Vec2 r = Vec2_Sub(s->Memory[1],s->Memory[0]);
-        const float angle = F32_PI2 * (float)index / (float)SHAPE_BOUNDARY_SAMPLES;
-        if(s->type == SHAPE_CIRCLE){
-            const float radius = Vec2_Mag(r);
-            return (Vec2){ s->Memory[0].x + cosf(angle) * radius,s->Memory[0].y + sinf(angle) * radius };
-        }
-        return (Vec2){ s->Memory[0].x + cosf(angle) * F32_Abs(r.x),s->Memory[0].y + sinf(angle) * F32_Abs(r.y) };
-    }
-    if(s->type == SHAPE_ROUNDED){
-        const Vec2 lo = Shape_BoundsMin(s);
-        const Vec2 hi = Shape_BoundsMax(s);
-        const float radius = F32_Min(hi.x - lo.x,hi.y - lo.y) * 0.24f;
-        const unsigned int cornerSamples = SHAPE_BOUNDARY_SAMPLES / 4U;
-        const unsigned int corner = index / cornerSamples;
-        const unsigned int local = index % cornerSamples;
-        const float angle = -F32_PI05 + (F32_PI05 * (float)local / (float)(cornerSamples - 1U));
-        Vec2 center;
-        if(corner == 0U) center = (Vec2){ hi.x - radius,lo.y + radius };
-        else if(corner == 1U) center = (Vec2){ hi.x - radius,hi.y - radius };
-        else if(corner == 2U) center = (Vec2){ lo.x + radius,hi.y - radius };
-        else center = (Vec2){ lo.x + radius,lo.y + radius };
-        const float a = angle + (float)corner * F32_PI05;
-        return (Vec2){ center.x + cosf(a) * radius,center.y + sinf(a) * radius };
-    }
-    if(s->type == SHAPE_BEZIER || s->type == SHAPE_CUBIC || s->type == SHAPE_SPLINE)
-        return Shape_CurvePoint(s,(float)index / (float)SHAPE_BOUNDARY_SAMPLES);
-    if(s->type == SHAPE_RECT || s->type == SHAPE_SPRITE){
-        const Vec2 lo = Shape_BoundsMin(s);
-        const Vec2 hi = Shape_BoundsMax(s);
-        if(index == 0U) return lo;
-        if(index == 1U) return (Vec2){ hi.x,lo.y };
-        if(index == 2U) return hi;
-        return (Vec2){ lo.x,hi.y };
-    }
-    return Shape_PointAt(s,index);
-}
-
-static char Shape_PointInPolygon(const Vec2* points,unsigned int count,Vec2 p){
-    char inside = 0;
-    for(unsigned int i = 0,j = count - 1U;i<count;j=i++){
-        const Vec2 a = points[i];
-        const Vec2 b = points[j];
-        if(((a.y > p.y) != (b.y > p.y)) &&
-           p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x)
-            inside = !inside;
-    }
-    return inside;
-}
-
-static char Shape_PointInside(Shape* s,Vec2 p){
-    if(!Shape_IsClosed(s)) return 0;
-    if(s->type == SHAPE_CIRCLE){
-        const float radius = Vec2_Mag(Vec2_Sub(s->Memory[1],s->Memory[0]));
-        return Vec2_Mag2(Vec2_Sub(p,s->Memory[0])) <= radius * radius;
-    }
-    if(s->type == SHAPE_ELLIPSE){
-        const Vec2 r = Vec2_Sub(s->Memory[1],s->Memory[0]);
-        const float rx = F32_Abs(r.x);
-        const float ry = F32_Abs(r.y);
-        if(rx <= 0.0f || ry <= 0.0f) return 0;
-        const float x = (p.x - s->Memory[0].x) / rx;
-        const float y = (p.y - s->Memory[0].y) / ry;
-        return x * x + y * y <= 1.0f;
-    }
-    if(s->type == SHAPE_RECT || s->type == SHAPE_SPRITE || s->type == SHAPE_ROUNDED){
-        const Vec2 lo = Shape_BoundsMin(s);
-        const Vec2 hi = Shape_BoundsMax(s);
-        if(p.x < lo.x || p.x > hi.x || p.y < lo.y || p.y > hi.y) return 0;
-        if(s->type != SHAPE_ROUNDED) return 1;
-        const float radius = F32_Min(hi.x - lo.x,hi.y - lo.y) * 0.24f;
-        const Vec2 center = {
-            F32_Clamp(p.x,lo.x + radius,hi.x - radius),
-            F32_Clamp(p.y,lo.y + radius,hi.y - radius)
-        };
-        return Vec2_Mag2(Vec2_Sub(p,center)) <= radius * radius;
-    }
-    const unsigned int count = Shape_BoundaryCount(s);
-    if(count < 3U) return 0;
-    Vec2 points[SHAPE_BOUNDARY_SAMPLES + 1U];
-    for(unsigned int i = 0;i<count;i++) points[i] = Shape_BoundaryPoint(s,i);
-    return Shape_PointInPolygon(points,count,p);
-}
-
-static float Shape_SegmentDistance2(Vec2 p,Vec2 a,Vec2 b){
-    const Vec2 ab = Vec2_Sub(b,a);
-    const float length2 = Vec2_Mag2(ab);
-    const float t = length2 > 0.0f ? F32_Clamp(Vec2_Dot(Vec2_Sub(p,a),ab) / length2,0.0f,1.0f) : 0.0f;
-    return Vec2_Mag2(Vec2_Sub(p,Vec2_Add(a,Vec2_Mulf(ab,t))));
-}
-
-static char Shape_HitTest(Shape* s,Vec2 p){
-    if(Shape_PointInside(s,p)) return 1;
-    const unsigned int count = Shape_BoundaryCount(s);
-    if(count == 1U) return Vec2_Mag2(Vec2_Sub(p,s->Memory[0])) <= SHAPE_PICK_RADIUS * SHAPE_PICK_RADIUS;
-    const unsigned int segments = Shape_IsClosed(s) ? count : count - 1U;
-    for(unsigned int i = 0;i<segments;i++){
-        const Vec2 a = Shape_BoundaryPoint(s,i);
-        const Vec2 b = Shape_BoundaryPoint(s,(i + 1U) % count);
-        if(Shape_SegmentDistance2(p,a,b) <= SHAPE_PICK_RADIUS * SHAPE_PICK_RADIUS)
-            return 1;
-    }
-    return 0;
+    return Shape2D_Make(type,storage,count,rounding);
 }
 
 static Shape Shape_New(unsigned int type,Vec2 origin){
@@ -332,42 +224,6 @@ static Shape Shape_New(unsigned int type,Vec2 origin){
 
 static unsigned int Shape_AlphaColor(unsigned int color){
     return (color & 0x00FFFFFFU) | 0x88000000U;
-}
-
-static void Shape_RenderScan(Shape* s,char texture,char alpha){
-    const Vec2 lo = Shape_BoundsMin(s);
-    const Vec2 hi = Shape_BoundsMax(s);
-    const Vec2 a = TransformedView_WorldScreenPos(&tv,lo);
-    const Vec2 b = TransformedView_WorldScreenPos(&tv,hi);
-    if(!isfinite(a.x) || !isfinite(a.y) || !isfinite(b.x) || !isfinite(b.y) ||
-       F32_Max(a.x,b.x) < 0.0f || F32_Max(a.y,b.y) < 0.0f ||
-       F32_Min(a.x,b.x) >= (float)GetWidth() || F32_Min(a.y,b.y) >= (float)GetHeight())
-        return;
-    const int minX = (int)F32_Clamp(floorf(F32_Min(a.x,b.x)),0.0f,(float)GetWidth() - 1.0f);
-    const int minY = (int)F32_Clamp(floorf(F32_Min(a.y,b.y)),0.0f,(float)GetHeight() - 1.0f);
-    const int maxX = (int)F32_Clamp(ceilf(F32_Max(a.x,b.x)),0.0f,(float)GetWidth() - 1.0f);
-    const int maxY = (int)F32_Clamp(ceilf(F32_Max(a.y,b.y)),0.0f,(float)GetHeight() - 1.0f);
-    if(minX > maxX || minY > maxY) return;
-
-    const float worldWidth = hi.x - lo.x;
-    const float worldHeight = hi.y - lo.y;
-    for(int y = minY;y <= maxY;y++){
-        for(int x = minX;x <= maxX;x++){
-            const Vec2 world = TransformedView_ScreenWorldPos(&tv,(Vec2){ (float)x + 0.5f,(float)y + 0.5f });
-            if(!Shape_PointInside(s,world)) continue;
-            unsigned int color = s->color;
-            if(texture && s->texture && s->texture->img && s->texture->w && s->texture->h){
-                const float u = worldWidth > 0.0f ? (world.x - lo.x) / worldWidth : 0.0f;
-                const float v = worldHeight > 0.0f ? (world.y - lo.y) / worldHeight : 0.0f;
-                const unsigned int tx = (unsigned int)(F32_Clamp(u,0.0f,0.99999f) * (float)(s->texture->w - 1U));
-                const unsigned int ty = (unsigned int)(F32_Clamp(v,0.0f,0.99999f) * (float)(s->texture->h - 1U));
-                color = s->texture->img[ty * s->texture->w + tx];
-            }
-            const int index = y * GetWidth() + x;
-            if(alpha) Memset_Alpha(window.Buffer + index,Shape_AlphaColor(color),1U);
-            else window.Buffer[index] = color;
-        }
-    }
 }
 
 static char Shape_ClipLine(Vec2* a,Vec2* b){
@@ -469,10 +325,12 @@ static void Shape_RenderSprite(Shape* s,Vec2 p,Vec2 d){
 }
 
 static void Shape_Render(Shape* s){
-    const Vec2 lo = Shape_BoundsMin(s);
-    const Vec2 hi = Shape_BoundsMax(s);
-    const Vec2 screenLo = TransformedView_WorldScreenPos(&tv,lo);
-    const Vec2 screenHi = TransformedView_WorldScreenPos(&tv,hi);
+    Vec2 geometryPoints[SHAPE_BOUNDARY_SAMPLES + 1U];
+    const Shape2D geometry = Shape_Geometry(
+        s,geometryPoints,SHAPE_BOUNDARY_SAMPLES + 1U,1
+    );
+    Vec2 screenLo,screenHi;
+    Shape2D_Bounds(&geometry,&screenLo,&screenHi);
     const Vec2 screenSize = { F32_Abs(screenHi.x - screenLo.x),F32_Abs(screenHi.y - screenLo.y) };
     const Vec2 center = TransformedView_WorldScreenPos(&tv,s->Memory[0]);
     const float circleRadiusWorld = s->type == SHAPE_CIRCLE
@@ -520,12 +378,12 @@ static void Shape_Render(Shape* s){
         }else if(s->type == SHAPE_POLYGON && s->renderVariant == 0U){
             Poly_RenderXWire(WINDOW_STD_ARGS,s->Memory,(int)s->points,s->color,1.0f);
         }else{
-            const unsigned int count = Shape_BoundaryCount(s);
+            const unsigned int count = Shape2D_BoundaryCount(&geometry);
             for(unsigned int i = 0;i<count;i++){
                 const unsigned int next = (i + 1U) % count;
                 Line_RenderX(WINDOW_STD_ARGS,
-                    TransformedView_WorldScreenPos(&tv,Shape_BoundaryPoint(s,i)),
-                    TransformedView_WorldScreenPos(&tv,Shape_BoundaryPoint(s,next)),
+                    Shape2D_BoundaryPoint(&geometry,i),
+                    Shape2D_BoundaryPoint(&geometry,next),
                     s->color,1.0f);
             }
         }
@@ -554,7 +412,9 @@ static void Shape_Render(Shape* s){
         }else if(s->type == SHAPE_POLYGON && s->renderVariant == 0U){
             Poly_RenderX(WINDOW_STD_ARGS,s->Memory,(int)s->points,s->color);
         }else{
-            Shape_RenderScan(s,0,0);
+            Shape2D_RenderFill(
+                window.Buffer,GetWidth(),GetHeight(),&geometry,s->color,NULL,0,0
+            );
         }
     }else if(s->renderMode == SHAPE_RENDER_ALPHA && !s->useTexture){
         if(s->type == SHAPE_RECT){
@@ -562,10 +422,22 @@ static void Shape_Render(Shape* s){
                 (Vec2){ F32_Min(screenLo.x,screenHi.x),F32_Min(screenLo.y,screenHi.y) },
                 screenSize,Shape_AlphaColor(s->color));
         }else{
-            Shape_RenderScan(s,0,1);
+            Shape2D_RenderFill(
+                window.Buffer,GetWidth(),GetHeight(),&geometry,
+                Shape_AlphaColor(s->color),NULL,0,1
+            );
         }
     }else{
-        Shape_RenderScan(s,s->useTexture || s->renderMode == SHAPE_RENDER_TEXTURE || s->renderMode == SHAPE_RENDER_TEXTURE_ALPHA,s->renderMode == SHAPE_RENDER_TEXTURE_ALPHA || s->renderMode == SHAPE_RENDER_ALPHA);
+        const char texture = s->useTexture ||
+            s->renderMode == SHAPE_RENDER_TEXTURE ||
+            s->renderMode == SHAPE_RENDER_TEXTURE_ALPHA;
+        const char alpha = s->renderMode == SHAPE_RENDER_TEXTURE_ALPHA ||
+            s->renderMode == SHAPE_RENDER_ALPHA;
+        Shape2D_RenderFill(
+            window.Buffer,GetWidth(),GetHeight(),&geometry,
+            alpha && !texture ? Shape_AlphaColor(s->color) : s->color,
+            s->texture,texture,alpha
+        );
     }
 
     if(s == SelectedShape){
@@ -576,97 +448,6 @@ static void Shape_Render(Shape* s){
                 (Vec2){ F32_Abs(handleSize.x),F32_Abs(handleSize.y) },RED,1.0f);
         }
     }
-}
-
-static char Shape_AddUnique(Vector* points,Vec2 p){
-    for(unsigned int i = 0;i<points->size;i++){
-        const Vec2 existing = *(Vec2*)Vector_Get(points,i);
-        if(Vec2_Mag2(Vec2_Sub(existing,p)) < 0.0001f)
-            return 0;
-    }
-    Vector_Push(points,&p);
-    return 1;
-}
-
-static char Shape_SegmentIntersect(Vec2 a,Vec2 b,Vec2 c,Vec2 d,Vec2* intersection){
-    const Vec2 r = Vec2_Sub(b,a);
-    const Vec2 q = Vec2_Sub(d,c);
-    const float denominator = r.x * q.y - r.y * q.x;
-    if(F32_Abs(denominator) < 0.000001f) return 0;
-    const Vec2 offset = Vec2_Sub(c,a);
-    const float t = (offset.x * q.y - offset.y * q.x) / denominator;
-    const float u = (offset.x * r.y - offset.y * r.x) / denominator;
-    if(t < 0.0f || t > 1.0f || u < 0.0f || u > 1.0f) return 0;
-    *intersection = Vec2_Add(a,Vec2_Mulf(r,t));
-    return 1;
-}
-
-static Vector Shape_Collision(Shape* a,Shape* b){
-    Vector intersections = Vector_New(sizeof(Vec2));
-    const Vec2 minA = Shape_BoundsMin(a);
-    const Vec2 maxA = Shape_BoundsMax(a);
-    const Vec2 minB = Shape_BoundsMin(b);
-    const Vec2 maxB = Shape_BoundsMax(b);
-    if(maxA.x < minB.x || maxB.x < minA.x || maxA.y < minB.y || maxB.y < minA.y)
-        return intersections;
-    const unsigned int countA = Shape_BoundaryCount(a);
-    const unsigned int countB = Shape_BoundaryCount(b);
-    const unsigned int segmentsA = countA > 1U ? (Shape_IsClosed(a) ? countA : countA - 1U) : 0U;
-    const unsigned int segmentsB = countB > 1U ? (Shape_IsClosed(b) ? countB : countB - 1U) : 0U;
-
-    for(unsigned int i = 0;i<segmentsA;i++){
-        const Vec2 a0 = Shape_BoundaryPoint(a,i);
-        const Vec2 a1 = Shape_BoundaryPoint(a,(i + 1U) % countA);
-        for(unsigned int j = 0;j<segmentsB;j++){
-            const Vec2 b0 = Shape_BoundaryPoint(b,j);
-            const Vec2 b1 = Shape_BoundaryPoint(b,(j + 1U) % countB);
-            Vec2 point;
-            if(Shape_SegmentIntersect(a0,a1,b0,b1,&point))
-                Shape_AddUnique(&intersections,point);
-        }
-    }
-
-    if(countA == 1U && segmentsB){
-        const Vec2 point = a->Memory[0];
-        for(unsigned int j = 0;j<segmentsB;j++){
-            if(Shape_SegmentDistance2(point,Shape_BoundaryPoint(b,j),
-               Shape_BoundaryPoint(b,(j + 1U) % countB)) < 0.0001f)
-                Shape_AddUnique(&intersections,point);
-        }
-    }
-    if(countB == 1U && segmentsA){
-        const Vec2 point = b->Memory[0];
-        for(unsigned int i = 0;i<segmentsA;i++){
-            if(Shape_SegmentDistance2(point,Shape_BoundaryPoint(a,i),
-               Shape_BoundaryPoint(a,(i + 1U) % countA)) < 0.0001f)
-                Shape_AddUnique(&intersections,point);
-        }
-    }
-    if(countA == 1U && countB == 1U &&
-       Vec2_Mag2(Vec2_Sub(a->Memory[0],b->Memory[0])) < 0.0001f)
-        Shape_AddUnique(&intersections,a->Memory[0]);
-
-    if(intersections.size == 0U){
-        if(Shape_IsClosed(b)){
-            for(unsigned int i = 0;i<countA;i++){
-                const Vec2 point = Shape_BoundaryPoint(a,i);
-                if(Shape_PointInside(b,point)){
-                    Shape_AddUnique(&intersections,point);
-                    break;
-                }
-            }
-        }
-        if(intersections.size == 0U && Shape_IsClosed(a)){
-            for(unsigned int i = 0;i<countB;i++){
-                const Vec2 point = Shape_BoundaryPoint(b,i);
-                if(Shape_PointInside(a,point)){
-                    Shape_AddUnique(&intersections,point);
-                    break;
-                }
-            }
-        }
-    }
-    return intersections;
 }
 
 static const char* Shape_TypeName(unsigned int type){
@@ -700,7 +481,7 @@ static void Shape_Create(unsigned int type,Vec2 origin){
 
 static void Setup(AlxWindow* w){
     ResizeAlxFont(32,32);
-    
+
     tv = TransformedView_Make(
         (Vec2){ GetWidth(),GetHeight() },
         (Vec2){ 0.0f,0.0f },
@@ -709,6 +490,7 @@ static void Setup(AlxWindow* w){
     );
 
     shapes = Vector_New(sizeof(Shape));
+    CollisionPoints = Vector_New(sizeof(Vec2));
     DemoTexture = Sprite_New(64,64);
     DemoTextureAlt = Sprite_New(64,64);
 
@@ -752,7 +534,11 @@ static void Shape_SelectAt(Vec2 mouse){
                 return;
             }
         }
-        if(Shape_HitTest(s,mouse)){
+
+        Vec2 geometryPoints[SHAPE_BOUNDARY_SAMPLES + 1U];
+        const Shape2D geometry = Shape_Geometry(s,geometryPoints,SHAPE_BOUNDARY_SAMPLES + 1U,0);
+
+        if(Shape2D_HitTest(&geometry,mouse,SHAPE_PICK_RADIUS)){
             SelectedShape = s;
             SelectedShapeIndex = i;
             return;
@@ -847,17 +633,29 @@ static void Shape_Update(AlxWindow* w){
     Clear(DARK_BLUE);
     for(unsigned int i = 0;i<shapes.size;i++){
         Shape* s = (Shape*)Vector_Get(&shapes,i);
+        Vec2 geometryPointsA[SHAPE_BOUNDARY_SAMPLES + 1U];
+        const Shape2D geometryA = Shape_Geometry(
+            s,geometryPointsA,SHAPE_BOUNDARY_SAMPLES + 1U,0
+        );
         Shape_Render(s);
         for(unsigned int j = i + 1U;j<shapes.size;j++){
             Shape* other = (Shape*)Vector_Get(&shapes,j);
-            Vector intersections = Shape_Collision(s,other);
-            for(unsigned int k = 0;k<intersections.size;k++){
-                const Vec2 screen = TransformedView_WorldScreenPos(&tv,*(Vec2*)Vector_Get(&intersections,k));
+            Vec2 geometryPointsB[SHAPE_BOUNDARY_SAMPLES + 1U];
+            const Shape2D geometryB = Shape_Geometry(
+                other,geometryPointsB,SHAPE_BOUNDARY_SAMPLES + 1U,0
+            );
+            if(!Shape2D_Intersections(&CollisionPoints,&geometryA,&geometryB)){
+                printf("[Shape2D]: invalid intersection input or output vector\n");
+                continue;
+            }
+            for(unsigned int k = 0;k<(unsigned int)CollisionPoints.size;k++){
+                const Vec2 screen = TransformedView_WorldScreenPos(
+                    &tv,*(Vec2*)Vector_Get(&CollisionPoints,k)
+                );
                 const Vec2 size = TransformedView_WorldScreenLength(&tv,(Vec2){ 0.10f,0.10f });
                 Circle_R_Render(WINDOW_STD_ARGS,screen,
                     (Vec2){ F32_Abs(size.x),F32_Abs(size.y) },YELLOW);
             }
-            Vector_Free(&intersections);
         }
     }
 
@@ -879,6 +677,7 @@ static void Delete(AlxWindow* w){
     for(unsigned int i = 0;i<shapes.size;i++)
         Shape_Free((Shape*)Vector_Get(&shapes,i));
     Vector_Free(&shapes);
+    Vector_Free(&CollisionPoints);
     Sprite_Free(&DemoTexture);
     Sprite_Free(&DemoTextureAlt);
 }
