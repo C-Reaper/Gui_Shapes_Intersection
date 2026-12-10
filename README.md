@@ -7,7 +7,10 @@ This project is an interactive 2D rendering and geometry testbed. Create and mov
 - Rectangles, lines, circles, ellipses, rounded rectangles, points, triangles, polygons, quadratic and cubic Bezier curves, Catmull-Rom curves, and sprites.
 - Per-shape wire, opaque fill, alpha, texture, and texture-alpha rendering modes.
 - A generated checker/gradient texture, including texture fills clipped to closed shapes.
-- Reusable bounds, hit-testing, point containment, intersections, scanline spans, and SIMD-backed fill routines in `Shape2D.h` (`/home/codeleaded/System/Static/Library/Shape2D.h`).
+- Texture coordinates stay aligned to each shape's full bounds; texture-alpha mode combines the texture's alpha with the shape opacity.
+- Shape-specific texture and texture-alpha render entry points in `Circle.h`, `Rect.h`, `Triangle.h`, `Poly.h`, `Point.h`, `Line.h`, and `Splines.h`.
+- Generic bounds and boundary sampling in `Shape2D.h`; `Shape2D_RenderFill` dispatches to the corresponding shape-library renderer.
+- Generic hit-testing, containment, and intersections in `Geometry.h`; shared pixel blending and SIMD texture-span helpers in `Render2D.h`.
 - Twelve sprite rendering paths: native-size, resized, sub-sprite, and resized sub-sprite, each with opaque, alpha, and alpha-tinted variants.
 - Drag handles or whole shapes; collision markers include sampled boundary crossings and shapes contained within other shapes.
 
@@ -35,10 +38,12 @@ Gui_Shapes_Intersection/
 └── .gitignore
 ```
 
-`Main.c` keeps the demo-specific shape model, controls, and rendering dispatch. The
-geometry and generic scanline-fill implementation is in the reusable
-`Shape2D.h` library header, which uses the existing `Intrinsics.h` memory
-operations for solid, alpha, and texture spans.
+`Main.c` keeps the demo-specific shape model, control points, and dispatch. Shape
+headers implement their own shape-specific fill and call only the low-level pixel
+and span helpers in `Render2D.h`; they do not depend on `Shape2D.h`. `Shape2D.h`
+provides geometry descriptors and dispatches fills to the shape APIs, while
+generic shape interaction and intersection helpers are in `Geometry.h`. The
+rendering code uses the existing `Intrinsics.h` memory operations.
 
 ### Prerequisites
 - C/C++ Compiler and Debugger (GCC, Clang)

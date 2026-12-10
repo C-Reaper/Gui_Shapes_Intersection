@@ -96,13 +96,10 @@ static Vec2 Shape_CurvePoint(Shape* s,float t){
         return BCurve_Point(&curve,t);
     }
     if(s->type == SHAPE_CUBIC){
-        const float u = 1.0f - t;
-        const float uu = u * u;
-        const float tt = t * t;
-        return (Vec2){
-            uu * u * s->Memory[0].x + 3.0f * uu * t * s->Memory[1].x + 3.0f * u * tt * s->Memory[2].x + tt * t * s->Memory[3].x,
-            uu * u * s->Memory[0].y + 3.0f * uu * t * s->Memory[1].y + 3.0f * u * tt * s->Memory[2].y + tt * t * s->Memory[3].y
-        };
+        CubicBezier curve = CubicBezier_New(
+            s->Memory[0],s->Memory[1],s->Memory[2],s->Memory[3]
+        );
+        return CubicBezier_Point(&curve,t);
     }
     return CRSpline_Calc(s->Memory[0],s->Memory[1],s->Memory[2],s->Memory[3],t);
 }
@@ -226,65 +223,6 @@ static unsigned int Shape_AlphaColor(unsigned int color){
     return (color & 0x00FFFFFFU) | 0x88000000U;
 }
 
-static char Shape_ClipLine(Vec2* a,Vec2* b){
-    if(!isfinite(a->x) || !isfinite(a->y) || !isfinite(b->x) || !isfinite(b->y))
-        return 0;
-    const float dx = b->x - a->x;
-    const float dy = b->y - a->y;
-    if(!isfinite(dx) || !isfinite(dy)) return 0;
-    const float p[] = { -dx,dx,-dy,dy };
-    const float q[] = { a->x,(float)(GetWidth() - 1) - a->x,a->y,(float)(GetHeight() - 1) - a->y };
-    float enter = 0.0f;
-    float leave = 1.0f;
-    for(unsigned int i = 0;i<4U;i++){
-        if(p[i] == 0.0f){
-            if(q[i] < 0.0f) return 0;
-            continue;
-        }
-        const float t = q[i] / p[i];
-        if(p[i] < 0.0f) enter = F32_Max(enter,t);
-        else leave = F32_Min(leave,t);
-        if(enter > leave) return 0;
-    }
-    const Vec2 start = *a;
-    *a = (Vec2){ start.x + dx * enter,start.y + dy * enter };
-    *b = (Vec2){ start.x + dx * leave,start.y + dy * leave };
-    return 1;
-}
-
-static void Shape_RenderLineMode(Shape* s,Vec2 a,Vec2 b,unsigned int step){
-    if(s->renderMode == SHAPE_RENDER_WIRE || s->renderMode == SHAPE_RENDER_FILL){
-        const Vec2 sa = TransformedView_WorldScreenPos(&tv,a);
-        const Vec2 sb = TransformedView_WorldScreenPos(&tv,b);
-        Line_RenderX(WINDOW_STD_ARGS,sa,sb,s->color,1.0f);
-        return;
-    }
-    Vec2 sa = TransformedView_WorldScreenPos(&tv,a);
-    Vec2 sb = TransformedView_WorldScreenPos(&tv,b);
-    if(!Shape_ClipLine(&sa,&sb)) return;
-    const float dx = sb.x - sa.x;
-    const float dy = sb.y - sa.y;
-    const int count = F32_Max(1.0f,ceilf(F32_Max(F32_Abs(dx),F32_Abs(dy))));
-    for(int i = 0;i<=count;i++){
-        const float t = (float)i / (float)count;
-        const int x = (int)floorf(sa.x + dx * t);
-        const int y = (int)floorf(sa.y + dy * t);
-        if(x < 0 || x >= GetWidth() || y < 0 || y >= GetHeight()) continue;
-        unsigned int color = s->color;
-        if((s->renderMode == SHAPE_RENDER_TEXTURE || s->renderMode == SHAPE_RENDER_TEXTURE_ALPHA) &&
-           s->texture && s->texture->img && s->texture->w && s->texture->h){
-            const unsigned int tx = (unsigned int)(t * (float)(s->texture->w - 1U));
-            const unsigned int ty = (step % s->texture->h);
-            color = s->texture->img[ty * s->texture->w + tx];
-        }
-        const int index = y * GetWidth() + x;
-        if(s->renderMode == SHAPE_RENDER_ALPHA || s->renderMode == SHAPE_RENDER_TEXTURE_ALPHA)
-            Memset_Alpha(window.Buffer + index,Shape_AlphaColor(color),1U);
-        else
-            window.Buffer[index] = color;
-    }
-}
-
 static void Shape_RenderSprite(Shape* s,Vec2 p,Vec2 d){
     if(!s->texture || !s->texture->img || !s->texture->w || !s->texture->h) return;
     const float x = F32_Min(p.x,p.x + d.x);
@@ -324,6 +262,218 @@ static void Shape_RenderSprite(Shape* s,Vec2 p,Vec2 d){
     }
 }
 
+static void Shape_RenderLinePath(Shape* s){
+    const char texture = s->useTexture ||
+        s->renderMode == SHAPE_RENDER_TEXTURE ||
+        s->renderMode == SHAPE_RENDER_TEXTURE_ALPHA;
+    const char alpha = s->renderMode == SHAPE_RENDER_ALPHA ||
+        s->renderMode == SHAPE_RENDER_TEXTURE_ALPHA;
+    const char useTexture = texture && s->texture && s->texture->img;
+    const char useAlpha = alpha && s->renderMode != SHAPE_RENDER_WIRE;
+    const unsigned int color = useAlpha ? Shape_AlphaColor(s->color) : s->color;
+
+    if(s->type == SHAPE_LINE){
+        const Vec2 start = TransformedView_WorldScreenPos(&tv,s->Memory[0]);
+        const Vec2 end = TransformedView_WorldScreenPos(&tv,s->Memory[1]);
+        if(s->renderMode == SHAPE_RENDER_WIRE ||
+           (s->renderMode == SHAPE_RENDER_FILL && !s->useTexture)){
+            Line_RenderX(WINDOW_STD_ARGS,start,end,s->color,1.0f);
+        }else if(useTexture && useAlpha){
+            Line_RenderXTexAlpha(
+                WINDOW_STD_ARGS,start,end,s->texture->img,
+                (int)s->texture->w,(int)s->texture->h,color
+            );
+        }else if(useTexture){
+            Line_RenderXTex(
+                WINDOW_STD_ARGS,start,end,s->texture->img,
+                (int)s->texture->w,(int)s->texture->h
+            );
+        }else if(useAlpha){
+            Line_RenderXAlpha(WINDOW_STD_ARGS,start,end,color);
+        }else{
+            Line_RenderX(WINDOW_STD_ARGS,start,end,s->color,1.0f);
+        }
+        return;
+    }
+
+    Vec2 controlPoints[4];
+    for(unsigned int i = 0U;i<s->points;i++)
+        controlPoints[i] = TransformedView_WorldScreenPos(&tv,s->Memory[i]);
+    if(s->type == SHAPE_BEZIER){
+        BCurve curve = BCurve_New(controlPoints[0],controlPoints[1],controlPoints[2]);
+        if(useTexture && useAlpha)
+            BCurve_RenderTexAlpha(
+                WINDOW_STD_ARGS,&curve,SHAPE_BOUNDARY_SAMPLES,s->texture->img,
+                (int)s->texture->w,(int)s->texture->h,color
+            );
+        else if(useTexture)
+            BCurve_RenderTex(
+                WINDOW_STD_ARGS,&curve,SHAPE_BOUNDARY_SAMPLES,s->texture->img,
+                (int)s->texture->w,(int)s->texture->h
+            );
+        else if(useAlpha)
+            BCurve_RenderAlpha(WINDOW_STD_ARGS,&curve,SHAPE_BOUNDARY_SAMPLES,color);
+        else
+            BCurve_RenderPath(WINDOW_STD_ARGS,&curve,SHAPE_BOUNDARY_SAMPLES,s->color);
+    }else if(s->type == SHAPE_CUBIC){
+        CubicBezier curve = CubicBezier_New(
+            controlPoints[0],controlPoints[1],controlPoints[2],controlPoints[3]
+        );
+        if(useTexture && useAlpha)
+            CubicBezier_RenderTexAlpha(
+                WINDOW_STD_ARGS,&curve,SHAPE_BOUNDARY_SAMPLES,s->texture->img,
+                (int)s->texture->w,(int)s->texture->h,color
+            );
+        else if(useTexture)
+            CubicBezier_RenderTex(
+                WINDOW_STD_ARGS,&curve,SHAPE_BOUNDARY_SAMPLES,s->texture->img,
+                (int)s->texture->w,(int)s->texture->h
+            );
+        else if(useAlpha)
+            CubicBezier_RenderAlpha(WINDOW_STD_ARGS,&curve,SHAPE_BOUNDARY_SAMPLES,color);
+        else
+            CubicBezier_Render(WINDOW_STD_ARGS,&curve,SHAPE_BOUNDARY_SAMPLES,s->color);
+    }else{
+        if(useTexture && useAlpha)
+            CRSpline_RenderSegmentTexAlpha(
+                WINDOW_STD_ARGS,controlPoints[0],controlPoints[1],
+                controlPoints[2],controlPoints[3],SHAPE_BOUNDARY_SAMPLES,
+                s->texture->img,(int)s->texture->w,(int)s->texture->h,color
+            );
+        else if(useTexture)
+            CRSpline_RenderSegmentTex(
+                WINDOW_STD_ARGS,controlPoints[0],controlPoints[1],
+                controlPoints[2],controlPoints[3],SHAPE_BOUNDARY_SAMPLES,
+                s->texture->img,(int)s->texture->w,(int)s->texture->h
+            );
+        else if(useAlpha)
+            CRSpline_RenderSegmentAlpha(
+                WINDOW_STD_ARGS,controlPoints[0],controlPoints[1],
+                controlPoints[2],controlPoints[3],SHAPE_BOUNDARY_SAMPLES,color
+            );
+        else
+            CRSpline_RenderSegment(
+                WINDOW_STD_ARGS,controlPoints[0],controlPoints[1],
+                controlPoints[2],controlPoints[3],SHAPE_BOUNDARY_SAMPLES,s->color
+            );
+    }
+}
+
+static void Shape_RenderAlphaFill(Shape* s,const Shape2D* geometry,Vec2 screenLo,Vec2 screenSize){
+    const unsigned int color = Shape_AlphaColor(s->color);
+    switch(s->type){
+        case SHAPE_RECT:
+            Rect_RenderXAlpha(WINDOW_STD_ARGS,screenLo,screenSize,color);
+            break;
+        case SHAPE_CIRCLE:
+        case SHAPE_ELLIPSE:
+            Circle_R_RenderAlpha(
+                WINDOW_STD_ARGS,geometry->points[0],
+                Vec2_Sub(geometry->points[1],geometry->points[0]),color
+            );
+            break;
+        case SHAPE_ROUNDED:
+            Circle_C_RenderAlpha(
+                WINDOW_STD_ARGS,geometry->points[0],
+                Vec2_Sub(geometry->points[1],geometry->points[0]),
+                (Vec2){ 0.24f,0.24f },color
+            );
+            break;
+        case SHAPE_TRIANGLE:
+            Triangle_RenderXAlpha(
+                WINDOW_STD_ARGS,geometry->points[0],geometry->points[1],
+                geometry->points[2],color
+            );
+            break;
+        case SHAPE_POLYGON:
+            Poly_RenderXAlpha(
+                WINDOW_STD_ARGS,geometry->points,(int)geometry->count,color
+            );
+            break;
+        default:
+            break;
+    }
+}
+
+static void Shape_RenderTextureFill(Shape* s,const Shape2D* geometry,Vec2 screenLo,Vec2 screenSize,char alpha){
+    if(!s->texture || !s->texture->img || !s->texture->w || !s->texture->h)
+        return;
+    const unsigned int opacity = alpha ? Shape_AlphaColor(s->color) : 0xFFFFFFFFU;
+    switch(s->type){
+        case SHAPE_RECT:
+            if(alpha)
+                Rect_RenderXTexAlpha(
+                    WINDOW_STD_ARGS,screenLo,screenSize,s->texture->img,
+                    (int)s->texture->w,(int)s->texture->h,opacity
+                );
+            else
+                Rect_RenderXTex(
+                    WINDOW_STD_ARGS,screenLo,screenSize,s->texture->img,
+                    (int)s->texture->w,(int)s->texture->h
+                );
+            break;
+        case SHAPE_CIRCLE:
+        case SHAPE_ELLIPSE:
+            if(alpha)
+                Circle_R_RenderTexAlpha(
+                    WINDOW_STD_ARGS,geometry->points[0],
+                    Vec2_Sub(geometry->points[1],geometry->points[0]),
+                    s->texture->img,(int)s->texture->w,(int)s->texture->h,opacity
+                );
+            else
+                Circle_R_RenderTex(
+                    WINDOW_STD_ARGS,geometry->points[0],
+                    Vec2_Sub(geometry->points[1],geometry->points[0]),
+                    s->texture->img,(int)s->texture->w,(int)s->texture->h
+                );
+            break;
+        case SHAPE_ROUNDED:
+            if(alpha)
+                Circle_C_RenderTexAlpha(
+                    WINDOW_STD_ARGS,geometry->points[0],
+                    Vec2_Sub(geometry->points[1],geometry->points[0]),
+                    (Vec2){ 0.24f,0.24f },s->texture->img,
+                    (int)s->texture->w,(int)s->texture->h,opacity
+                );
+            else
+                Circle_C_RenderTex(
+                    WINDOW_STD_ARGS,geometry->points[0],
+                    Vec2_Sub(geometry->points[1],geometry->points[0]),
+                    (Vec2){ 0.24f,0.24f },s->texture->img,
+                    (int)s->texture->w,(int)s->texture->h
+                );
+            break;
+        case SHAPE_TRIANGLE:
+            if(alpha)
+                Triangle_RenderXTexAlpha(
+                    WINDOW_STD_ARGS,geometry->points[0],geometry->points[1],
+                    geometry->points[2],s->texture->img,(int)s->texture->w,
+                    (int)s->texture->h,opacity
+                );
+            else
+                Triangle_RenderXTex(
+                    WINDOW_STD_ARGS,geometry->points[0],geometry->points[1],
+                    geometry->points[2],s->texture->img,(int)s->texture->w,
+                    (int)s->texture->h
+                );
+            break;
+        case SHAPE_POLYGON:
+            if(alpha)
+                Poly_RenderXTexAlpha(
+                    WINDOW_STD_ARGS,geometry->points,(int)geometry->count,
+                    s->texture->img,(int)s->texture->w,(int)s->texture->h,opacity
+                );
+            else
+                Poly_RenderXTex(
+                    WINDOW_STD_ARGS,geometry->points,(int)geometry->count,
+                    s->texture->img,(int)s->texture->w,(int)s->texture->h
+                );
+            break;
+        default:
+            break;
+    }
+}
+
 static void Shape_Render(Shape* s){
     Vec2 geometryPoints[SHAPE_BOUNDARY_SAMPLES + 1U];
     const Shape2D geometry = Shape_Geometry(
@@ -340,20 +490,27 @@ static void Shape_Render(Shape* s){
     const char isCurve = s->type == SHAPE_BEZIER || s->type == SHAPE_CUBIC || s->type == SHAPE_SPLINE;
 
     if(s->type == SHAPE_POINT){
-        if(s->renderMode == SHAPE_RENDER_ALPHA || s->renderMode == SHAPE_RENDER_TEXTURE_ALPHA)
+        const char texture = s->useTexture ||
+            s->renderMode == SHAPE_RENDER_TEXTURE ||
+            s->renderMode == SHAPE_RENDER_TEXTURE_ALPHA;
+        const char alpha = s->renderMode == SHAPE_RENDER_ALPHA ||
+            s->renderMode == SHAPE_RENDER_TEXTURE_ALPHA;
+        if(texture && s->texture && alpha)
+            Point_RenderXTexAlpha(
+                WINDOW_STD_ARGS,center.x,center.y,s->texture->img,
+                (int)s->texture->w,(int)s->texture->h,Shape_AlphaColor(s->color)
+            );
+        else if(texture && s->texture)
+            Point_RenderXTex(
+                WINDOW_STD_ARGS,center.x,center.y,s->texture->img,
+                (int)s->texture->w,(int)s->texture->h
+            );
+        else if(alpha)
             Point_RenderXAlpha(WINDOW_STD_ARGS,center.x,center.y,Shape_AlphaColor(s->color));
         else
             Point_RenderX(WINDOW_STD_ARGS,center.x,center.y,s->color);
     }else if(s->type == SHAPE_LINE || isCurve){
-        const unsigned int count = s->type == SHAPE_LINE ? 1U : SHAPE_BOUNDARY_SAMPLES;
-        Vec2 previous = s->type == SHAPE_LINE ? s->Memory[0] : Shape_CurvePoint(s,0.0f);
-        for(unsigned int i = 1;i<=count;i++){
-            const Vec2 next = s->type == SHAPE_LINE
-                ? s->Memory[1]
-                : Shape_CurvePoint(s,(float)i / (float)count);
-            Shape_RenderLineMode(s,previous,next,i);
-            previous = next;
-        }
+        Shape_RenderLinePath(s);
     }else if(s->type == SHAPE_SPRITE && s->renderMode != SHAPE_RENDER_WIRE){
         Shape_RenderSprite(s,screenLo,screenSize);
     }else if(s->renderMode == SHAPE_RENDER_WIRE){
@@ -409,35 +566,21 @@ static void Shape_Render(Shape* s){
                 Triangle_RenderX(WINDOW_STD_ARGS,p1,p2,p3,s->color);
             else
                 Triangle_Render(WINDOW_STD_ARGS,Triangle_New(p1,p2,p3),s->color);
-        }else if(s->type == SHAPE_POLYGON && s->renderVariant == 0U){
-            Poly_RenderX(WINDOW_STD_ARGS,s->Memory,(int)s->points,s->color);
-        }else{
-            Shape2D_RenderFill(
-                window.Buffer,GetWidth(),GetHeight(),&geometry,s->color,NULL,0,0
-            );
+        }else if(s->type == SHAPE_POLYGON){
+            if(s->renderVariant == 0U)
+                Poly_RenderX(WINDOW_STD_ARGS,s->Memory,(int)s->points,s->color);
+            else
+                Poly_RenderXScanline(WINDOW_STD_ARGS,s->Memory,(int)s->points,s->color);
         }
     }else if(s->renderMode == SHAPE_RENDER_ALPHA && !s->useTexture){
-        if(s->type == SHAPE_RECT){
-            Rect_RenderXAlpha(WINDOW_STD_ARGS,
-                (Vec2){ F32_Min(screenLo.x,screenHi.x),F32_Min(screenLo.y,screenHi.y) },
-                screenSize,Shape_AlphaColor(s->color));
-        }else{
-            Shape2D_RenderFill(
-                window.Buffer,GetWidth(),GetHeight(),&geometry,
-                Shape_AlphaColor(s->color),NULL,0,1
-            );
-        }
+        Shape_RenderAlphaFill(s,&geometry,screenLo,screenSize);
     }else{
         const char texture = s->useTexture ||
             s->renderMode == SHAPE_RENDER_TEXTURE ||
             s->renderMode == SHAPE_RENDER_TEXTURE_ALPHA;
         const char alpha = s->renderMode == SHAPE_RENDER_TEXTURE_ALPHA ||
             s->renderMode == SHAPE_RENDER_ALPHA;
-        Shape2D_RenderFill(
-            window.Buffer,GetWidth(),GetHeight(),&geometry,
-            alpha && !texture ? Shape_AlphaColor(s->color) : s->color,
-            s->texture,texture,alpha
-        );
+        if(texture) Shape_RenderTextureFill(s,&geometry,screenLo,screenSize,alpha);
     }
 
     if(s == SelectedShape){
