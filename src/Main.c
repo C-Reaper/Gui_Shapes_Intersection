@@ -96,14 +96,15 @@ Vector Shape_Collision(Shape* s,Shape* other){
                 Line_New(s->Memory[0],s->Memory[1])
             );
         }else if(other->type == SHAPE_LINE){
-            return Vector_MBuild(sizeof(Vec2),1,(Vec2[]){
-                Intersections_Line_Line(
-                    Line_New(s->Memory[0],s->Memory[1]),
-                    Line_New(other->Memory[0],other->Memory[1])
-                )
-            });
+            Vec2 intersection = Intersections_Line_Line(
+                Line_New(s->Memory[0],s->Memory[1]),
+                Line_New(other->Memory[0],other->Memory[1])
+            );
+            Vector intersections = Vector_New(sizeof(Vec2));
+            if(Point_Valid(intersection)) Vector_Push(&intersections,&intersection);
+            return intersections;
         }else if(other->type == SHAPE_CIRCLE){
-            const float rad = Vec2_Mag(Vec2_Sub(s->Memory[1],s->Memory[0]));
+            const float rad = Vec2_Mag(Vec2_Sub(other->Memory[1],other->Memory[0]));
 
             return Intersections_Circle_Line(
                 Circle_New(other->Memory[0],rad),
@@ -184,6 +185,7 @@ Vector Shape_Collision(Shape* s,Shape* other){
             );
         }
     }
+    return Vector_New(sizeof(Vec2));
 }
 void Shape_Render(Shape* s){
     for(int i = 0;i<s->points;i++){
@@ -208,7 +210,15 @@ void Shape_Render(Shape* s){
         const Vec2 sd = TransformedView_WorldScreenLength(&tv,(Vec2){ rad,rad });
         Circle_R_RenderWire(WINDOW_STD_ARGS,sp,sd,WHITE,1.0f);
     }else if(s->type == SHAPE_SPLINE){
-        
+        BCurve curve = BCurve_New(s->Memory[0],s->Memory[1],s->Memory[2]);
+        Vec2 previous = TransformedView_WorldScreenPos(&tv,BCurve_Point(&curve,0.0f));
+
+        for(int i = 1;i<=100;i++){
+            const float t = (float)i / 100.0f;
+            const Vec2 point = TransformedView_WorldScreenPos(&tv,BCurve_Point(&curve,t));
+            Line_RenderX(WINDOW_STD_ARGS,previous,point,WHITE,1.0f);
+            previous = point;
+        }
     }else if(s->type == SHAPE_TRIANGLE){
         const Vec2 p1 = TransformedView_WorldScreenPos(&tv,s->Memory[0]);
         const Vec2 p2 = TransformedView_WorldScreenPos(&tv,s->Memory[1]);
@@ -231,7 +241,11 @@ void Setup(AlxWindow* w){
     shapes = Vector_New(sizeof(Shape));
 }
 void Update(AlxWindow* w){
-    TransformedView_HandlePanZoom(&tv,window.Strokes,GetMouse());
+    const Vec2 output = { GetWidth(),GetHeight() };
+    TransformedView_Output(&tv,output);
+    tv.AspectRatio = output.x / output.y;
+
+    TransformedView_HandlePanZoom(&tv,w->Strokes,GetMouse());
 	ScreenRect = TransformedView_ScreenWorldRect(&tv,(Rect){ 0.0f,0.0f,GetWidth(),GetHeight() });
     const Vec2 w_mouse = TransformedView_ScreenWorldPos(&tv,GetMouse());
 
