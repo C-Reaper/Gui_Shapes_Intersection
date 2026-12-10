@@ -1,25 +1,36 @@
-# Project README
+# Rendering and Shape Lab
 
 ## Overview
-This project is a C program designed to visualize and simulate collision detection between different geometric shapes. The main functionality allows users to create, move, and interact with various shapes on a graphical interface.
+This project is an interactive 2D rendering and geometry testbed. Create and move shapes, switch drawing modes, inspect sprite rendering variants, and see approximate edge intersections and containment in real time.
 
 ## Features
-- Creation of basic geometric shapes (e.g., circles, rectangles).
-- Movement and manipulation of these shapes.
-- Real-time visualization of shape interactions and collisions.
+- Rectangles, lines, circles, ellipses, rounded rectangles, points, triangles, polygons, quadratic and cubic Bezier curves, Catmull-Rom curves, and sprites.
+- Per-shape wire, opaque fill, alpha, texture, and texture-alpha rendering modes.
+- A generated checker/gradient texture, including texture fills clipped to closed shapes.
+- Twelve sprite rendering paths: native-size, resized, sub-sprite, and resized sub-sprite, each with opaque, alpha, and alpha-tinted variants.
+- Drag handles or whole shapes; collision markers include sampled boundary crossings and shapes contained within other shapes.
+
+## Controls
+- `1`-`9`, `0`: create rectangle, line, circle, Bezier, triangle, ellipse, rounded rectangle, polygon, sprite, or point.
+- `Q`, `W`: create cubic Bezier or Catmull-Rom curve.
+- `F`: cycle the default render mode, or the selected shape's mode.
+- `R`: cycle polygon/triangle rendering implementations for new or selected shapes.
+- `C`: cycle color; `T`: toggle texture fills; `Y`: switch between the two built-in textures.
+- `V`: cycle sprite rendering variants; `Backspace`/`Delete`: remove the selected shape.
+- Left-click a handle to move it, or drag inside a shape to move the whole shape. Use the mouse wheel to zoom and middle-drag to pan.
 
 ## Project Structure
 ```
 Gui_Shapes_Intersection/
 ├── build/              # .exe files produced by Main.c
 ├── src/
-│   ├── Main.c          # Entry point
+│   └── Main.c          # Interactive rendering and geometry testbed
 ├── Makefile.linux      # Linux Build configuration
 ├── Makefile.windows    # Windows Build configuration
 ├── Makefile.wine       # Wine Build configuration
-└── Makefile.web        # Emscripten Build configuration
-└── README.md           # This file
-└── LICENCE
+├── Makefile.web        # Emscripten Build configuration
+├── README.md           # This file
+├── LICENCE
 └── .gitignore
 ```
 
