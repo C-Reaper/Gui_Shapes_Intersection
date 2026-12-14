@@ -5,6 +5,7 @@
 #include "/home/codeleaded/System/Static/Library/Poly.h"
 #include "/home/codeleaded/System/Static/Library/Sprite.h"
 #include "/home/codeleaded/System/Static/Library/Shape2D.h"
+#include <stdint.h>
 #include <string.h>
 
 #define SHAPE_RECT                  0
@@ -53,6 +54,8 @@ Vector CollisionPoints;
 Sprite DemoTexture;
 Sprite DemoTextureAlt;
 unsigned int* GlassBackdrop = NULL;
+int GlassBackdropWidth = 0;
+int GlassBackdropHeight = 0;
 Sprite* CurrentTexture = NULL;
 Shape* SelectedShape = NULL;
 Vec2* SelectedPoint = NULL;
@@ -68,6 +71,7 @@ static const unsigned int ShapeColors[] = {
     0xFFFF6B6B, 0xFF52D273, 0xFF56A8FF, 0xFFFFD166,
     0xFFC792EA, 0xFF5CE1E6, 0xFFFF9F43, 0xFFF4F4F4
 };
+
 static unsigned int Shape_PointCount(unsigned int type){
     switch(type){
         case SHAPE_RECT:
@@ -223,8 +227,36 @@ static unsigned int Shape_AlphaColor(unsigned int color){
 }
 static void Shape_RenderAlphaFill(Shape* s,const Shape2D* geometry,Vec2 screenLo,Vec2 screenSize);
 static void Shape_RenderSprite(Shape* s,Vec2 p,Vec2 d);
+
+typedef struct Shape_GlassEdge {
+    Vec2 start;
+    Vec2 delta;
+    float inverseLengthSquared;
+} Shape_GlassEdge;
+
+static char Shape_GlassContainsPoint(const Shape2D* geometry,Vec2 point){
+    if(geometry->type == SHAPE2D_TRIANGLE && geometry->count == 3U){
+        const Vec2 a = geometry->points[0];
+        const Vec2 b = geometry->points[1];
+        const Vec2 c = geometry->points[2];
+        const float area = (b.x - a.x) * (c.y - a.y) -
+                           (b.y - a.y) * (c.x - a.x);
+        if(area == 0.0f) return 0;
+        const float ab = (b.x - a.x) * (point.y - a.y) -
+                         (b.y - a.y) * (point.x - a.x);
+        const float bc = (c.x - b.x) * (point.y - b.y) -
+                         (c.y - b.y) * (point.x - b.x);
+        const float ca = (a.x - c.x) * (point.y - c.y) -
+                         (a.y - c.y) * (point.x - c.x);
+        return area > 0.0f
+            ? ab >= 0.0f && bc >= 0.0f && ca >= 0.0f
+            : ab <= 0.0f && bc <= 0.0f && ca <= 0.0f;
+    }
+    return Shape2D_ContainsPoint(geometry,point);
+}
+
 static float Shape_GlassEdgeDistance(
-    const Shape2D* geometry,const Vec2* boundary,unsigned int count,
+    const Shape2D* geometry,const Shape_GlassEdge* edges,unsigned int count,
     Vec2 point,Vec2* nearest
 ){
     if(geometry->type == SHAPE2D_CIRCLE){
@@ -263,16 +295,72 @@ static float Shape_GlassEdgeDistance(
         return distance * F32_Abs(1.0f - radialScale);
     }
 
+    if(geometry->type == SHAPE2D_ROUNDED_RECT){
+        const Vec2 center = geometry->points[0];
+        const Vec2 boundsRadius = Vec2_Sub(geometry->points[1],center);
+        const float halfWidth = F32_Abs(boundsRadius.x);
+        const float halfHeight = F32_Abs(boundsRadius.y);
+        const float minX = center.x - halfWidth;
+        const float maxX = center.x + halfWidth;
+        const float minY = center.y - halfHeight;
+        const float maxY = center.y + halfHeight;
+        const float cornerX = halfWidth * F32_Clamp(geometry->rounding.x,0.0f,1.0f);
+        const float cornerY = halfHeight * F32_Clamp(geometry->rounding.y,0.0f,1.0f);
+        float minDistanceSquared = INFINITY;
+
+        const Vec2 candidates[] = {
+            { F32_Clamp(point.x,minX + cornerX,maxX - cornerX),minY },
+            { maxX,F32_Clamp(point.y,minY + cornerY,maxY - cornerY) },
+            { F32_Clamp(point.x,minX + cornerX,maxX - cornerX),maxY },
+            { minX,F32_Clamp(point.y,minY + cornerY,maxY - cornerY) }
+        };
+        for(unsigned int i = 0U;i<4U;i++){
+            const float distanceSquared = Vec2_Mag2(Vec2_Sub(point,candidates[i]));
+            if(distanceSquared < minDistanceSquared){
+                minDistanceSquared = distanceSquared;
+                *nearest = candidates[i];
+            }
+        }
+
+        const char inCorner =
+            (point.x < minX + cornerX || point.x > maxX - cornerX) &&
+            (point.y < minY + cornerY || point.y > maxY - cornerY);
+        if(cornerX > 0.0f && cornerY > 0.0f && inCorner){
+            const float cornerCenterX = point.x < minX + cornerX
+                ? minX + cornerX : maxX - cornerX;
+            const float cornerCenterY = point.y < minY + cornerY
+                ? minY + cornerY : maxY - cornerY;
+            const Vec2 delta = {
+                point.x - cornerCenterX,
+                point.y - cornerCenterY
+            };
+            const float normalizedDistanceSquared =
+                (delta.x * delta.x) / (cornerX * cornerX) +
+                (delta.y * delta.y) / (cornerY * cornerY);
+            if(normalizedDistanceSquared > 0.0f){
+                const float radialScale = 1.0f / sqrtf(normalizedDistanceSquared);
+                const Vec2 candidate = {
+                    cornerCenterX + delta.x * radialScale,
+                    cornerCenterY + delta.y * radialScale
+                };
+                const float distanceSquared = Vec2_Mag2(Vec2_Sub(point,candidate));
+                if(distanceSquared < minDistanceSquared){
+                    minDistanceSquared = distanceSquared;
+                    *nearest = candidate;
+                }
+            }
+        }
+        return sqrtf(minDistanceSquared);
+    }
+
     float minDistanceSquared = INFINITY;
     for(unsigned int i = 0U;i<count;i++){
-        const Vec2 start = boundary[i];
-        const Vec2 end = boundary[(i + 1U) % count];
-        const Vec2 edge = Vec2_Sub(end,start);
-        const float edgeLengthSquared = Vec2_Mag2(edge);
-        const float t = edgeLengthSquared > 0.0f
-            ? F32_Clamp(Vec2_Dot(Vec2_Sub(point,start),edge) / edgeLengthSquared,0.0f,1.0f)
+        const Shape_GlassEdge edge = edges[i];
+        const float t = edge.inverseLengthSquared > 0.0f
+            ? F32_Clamp(Vec2_Dot(Vec2_Sub(point,edge.start),edge.delta) *
+                edge.inverseLengthSquared,0.0f,1.0f)
             : 0.0f;
-        const Vec2 candidate = Vec2_Add(start,Vec2_Mulf(edge,t));
+        const Vec2 candidate = Vec2_Add(edge.start,Vec2_Mulf(edge.delta,t));
         const float distanceSquared = Vec2_Mag2(Vec2_Sub(point,candidate));
         if(distanceSquared < minDistanceSquared){
             minDistanceSquared = distanceSquared;
@@ -297,8 +385,46 @@ static unsigned int Shape_GlassMix(unsigned int foreground,unsigned int backgrou
     );
     return 0xFF000000U | (red << 16) | (green << 8) | blue;
 }
+static char Shape_EnsureGlassBackdrop(void){
+    static int failedWidth = -1;
+    static int failedHeight = -1;
+    if(window.Width <= 0 || window.Height <= 0) return 0;
+    if(GlassBackdrop && GlassBackdropWidth == window.Width &&
+       GlassBackdropHeight == window.Height)
+        return 1;
+
+    const size_t width = (size_t)window.Width;
+    const size_t height = (size_t)window.Height;
+    if(width > SIZE_MAX / height || width * height > SIZE_MAX / sizeof(*GlassBackdrop)){
+        if(failedWidth != window.Width || failedHeight != window.Height){
+            fprintf(stderr,"[Shape]: glass backdrop dimensions are too large; glass uses alpha fallback\n");
+            failedWidth = window.Width;
+            failedHeight = window.Height;
+        }
+        return 0;
+    }
+
+    unsigned int* resized = (unsigned int*)realloc(
+        GlassBackdrop,width * height * sizeof(*GlassBackdrop)
+    );
+    if(!resized){
+        if(failedWidth != window.Width || failedHeight != window.Height){
+            fprintf(stderr,"[Shape]: unable to resize glass backdrop buffer; glass uses alpha fallback\n");
+            failedWidth = window.Width;
+            failedHeight = window.Height;
+        }
+        return 0;
+    }
+
+    GlassBackdrop = resized;
+    GlassBackdropWidth = window.Width;
+    GlassBackdropHeight = window.Height;
+    failedWidth = -1;
+    failedHeight = -1;
+    return 1;
+}
 static void Shape_RenderGlassFill(Shape* s,const Shape2D* geometry,Vec2 screenLo,Vec2 screenHi){
-    if(!GlassBackdrop){
+    if(!Shape_EnsureGlassBackdrop()){
         if(s->type == SHAPE_SPRITE)
             Shape_RenderSprite(s,screenLo,Vec2_Sub(screenHi,screenLo));
         else
@@ -316,9 +442,19 @@ static void Shape_RenderGlassFill(Shape* s,const Shape2D* geometry,Vec2 screenLo
     const unsigned int reflectionTint = (s->color & 0x00FFFFFFU) | 0x30000000U;
     const size_t screenWidth = (size_t)window.Width;
     const unsigned int boundaryCount = Shape2D_BoundaryCount(geometry);
-    Vec2 boundary[SHAPE_BOUNDARY_SAMPLES];
-    for(unsigned int i = 0U;i<boundaryCount;i++)
-        boundary[i] = Shape2D_BoundaryPoint(geometry,i);
+    Shape_GlassEdge edges[SHAPE_BOUNDARY_SAMPLES];
+    if(geometry->type != SHAPE2D_ROUNDED_RECT){
+        for(unsigned int i = 0U;i<boundaryCount;i++){
+            edges[i].start = Shape2D_BoundaryPoint(geometry,i);
+            const Vec2 end = Shape2D_BoundaryPoint(
+                geometry,(i + 1U) % boundaryCount
+            );
+            edges[i].delta = Vec2_Sub(end,edges[i].start);
+            const float lengthSquared = Vec2_Mag2(edges[i].delta);
+            edges[i].inverseLengthSquared = lengthSquared > 0.0f
+                ? 1.0f / lengthSquared : 0.0f;
+        }
+    }
 
     const int edgePadding = (int)ceilf(SHAPE_GLASS_EDGE_WIDTH);
     const int copyX0 = x0 > edgePadding ? x0 - edgePadding : 0;
@@ -339,11 +475,11 @@ static void Shape_RenderGlassFill(Shape* s,const Shape2D* geometry,Vec2 screenLo
     for(int y = y0;y<=y1;y++){
         for(int x = x0;x<=x1;x++){
             const Vec2 point = { (float)x + 0.5f,(float)y + 0.5f };
-            if(!Shape2D_ContainsPoint(geometry,point)) continue;
+            if(!Shape_GlassContainsPoint(geometry,point)) continue;
 
             Vec2 nearest = point;
             const float edgeDistance = Shape_GlassEdgeDistance(
-                geometry,boundary,boundaryCount,point,&nearest
+                geometry,edges,boundaryCount,point,&nearest
             );
             const size_t index = (size_t)y * screenWidth + (size_t)x;
             const unsigned int backdrop = GlassBackdrop[index];
@@ -779,11 +915,7 @@ static void Setup(AlxWindow* w){
     CollisionPoints = Vector_New(sizeof(Vec2));
     DemoTexture = Sprite_New(64,64);
     DemoTextureAlt = Sprite_New(64,64);
-    GlassBackdrop = (unsigned int*)malloc(
-        (size_t)GetWidth() * (size_t)GetHeight() * sizeof(*GlassBackdrop)
-    );
-    if(!GlassBackdrop)
-        fprintf(stderr,"[Shape]: unable to allocate glass backdrop buffer; glass uses alpha fallback\n");
+    (void)Shape_EnsureGlassBackdrop();
 
     if(DemoTexture.img){
         for(unsigned int y = 0;y<DemoTexture.h;y++){
@@ -969,6 +1101,8 @@ static void Delete(AlxWindow* w){
     Sprite_Free(&DemoTextureAlt);
     free(GlassBackdrop);
     GlassBackdrop = NULL;
+    GlassBackdropWidth = 0;
+    GlassBackdropHeight = 0;
 }
 
 int main(){
