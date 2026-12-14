@@ -5,7 +5,8 @@ This project is an interactive 2D rendering and geometry testbed. Create and mov
 
 ## Features
 - Rectangles, lines, circles, ellipses, rounded rectangles, points, triangles, polygons, quadratic and cubic Bezier curves, Catmull-Rom curves, and sprites.
-- Per-shape wire, opaque fill, alpha, texture, and texture-alpha rendering modes.
+- Per-shape wire, opaque fill, alpha, texture, texture-alpha, and tinted glass rendering modes.
+- Glass mode blends the normal semi-transparent tint through each shape's center and mirrors nearby backdrop pixels in a softly highlighted edge band.
 - A generated checker/gradient texture, including texture fills clipped to closed shapes.
 - Texture coordinates stay aligned to each shape's full bounds; texture-alpha mode combines the texture's alpha with the shape opacity.
 - Shape-specific texture and texture-alpha render entry points in `Circle.h`, `Rect.h`, `Triangle.h`, `Poly.h`, `Point.h`, `Line.h`, and `Splines.h`.
@@ -17,7 +18,7 @@ This project is an interactive 2D rendering and geometry testbed. Create and mov
 ## Controls
 - `1`-`9`, `0`: create rectangle, line, circle, Bezier, triangle, ellipse, rounded rectangle, polygon, sprite, or point.
 - `Q`, `W`: create cubic Bezier or Catmull-Rom curve.
-- `F`: cycle the default render mode, or the selected shape's mode.
+- `F`: cycle the default render mode, or the selected shape's mode (including glass).
 - `R`: cycle polygon/triangle rendering implementations for new or selected shapes.
 - `C`: cycle color; `T`: toggle texture fills; `Y`: switch between the two built-in textures.
 - `V`: cycle sprite rendering variants; `Backspace`/`Delete`: remove the selected shape.
